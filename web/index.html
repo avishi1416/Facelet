@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Facelet</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    html, body { margin: 0; height: 100%; background: #1d1f24; color: #f2f2f2; font-family: system-ui, sans-serif; overflow: hidden; }
+    #emotion { position: absolute; top: 24px; width: 100%; text-align: center; font-size: 36px; font-weight: 600; }
+    #stats { position: absolute; bottom: 16px; left: 16px; font: 14px/1.5 ui-monospace, monospace; color: #9ad; }
+    #status { position: absolute; bottom: 16px; right: 16px; font-size: 14px; color: #f88; }
+    body.viewer #stats { display: none; }
+  </style>
+  <!-- Tell the browser where "three" lives: our own copy, so it works without internet. -->
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="emotion"></div>
+  <div id="stats"></div>
+  <div id="status">Connecting…</div>
+  <script type="module" src="avatar.js"></script>
+</body>
+</html>
