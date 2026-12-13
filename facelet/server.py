@@ -13,6 +13,8 @@ import socket
 import sys
 import threading
 import time
+import webbrowser
+from pathlib import Path
 
 import cv2
 from websockets.asyncio.server import broadcast, serve
@@ -20,6 +22,7 @@ from websockets.asyncio.server import broadcast, serve
 from facelet.protocol import NO_EMOTION, pack
 from facelet.tracker import Tracker, draw_preview
 
+ROOT = Path(__file__).resolve().parent.parent  # project folder, so it works from any terminal folder
 HTTP_PORT = 8000
 WS_PORT = 8765
 
@@ -36,7 +39,7 @@ async def serve_frames(frames, host="0.0.0.0", port=WS_PORT):
             broadcast(server.connections, data)  # skips viewers that have disconnected
 
 
-def serve_static(directory="web", port=HTTP_PORT):
+def serve_static(directory=ROOT / "web", port=HTTP_PORT):
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
     handler.func.extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
@@ -83,9 +86,10 @@ def main():
     loop, queue = start_ws_thread()
     print(f"Avatar page:  http://localhost:{HTTP_PORT}/")
     print(f"Viewer (call): http://{lan_ip()}:{HTTP_PORT}/?role=viewer")
+    webbrowser.open(f"http://localhost:{HTTP_PORT}/")
 
-    os.makedirs("logs", exist_ok=True)
-    log_path = time.strftime("logs/session-%Y%m%d-%H%M%S.csv")
+    os.makedirs(ROOT / "logs", exist_ok=True)
+    log_path = ROOT / time.strftime("logs/session-%Y%m%d-%H%M%S.csv")
     log_file = open(log_path, "w", newline="")
     log = csv.writer(log_file)
     log.writerow(["time_s", "fps", "bytes_sent"])

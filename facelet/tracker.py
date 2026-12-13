@@ -5,6 +5,7 @@ Run `python -m facelet.tracker` for a preview window (press q to quit).
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import mediapipe as mp
@@ -49,10 +50,10 @@ def open_camera(index=0):
 
 
 class Tracker:
-    def __init__(self, model_path="models/face_landmarker.task", camera_index=0):
+    def __init__(self, model_path=Path(__file__).resolve().parent.parent / "models" / "face_landmarker.task", camera_index=0):
         self.cap = open_camera(camera_index)
         options = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=model_path),
+            base_options=BaseOptions(model_asset_path=str(model_path)),
             running_mode=vision.RunningMode.VIDEO,
             num_faces=1,
             output_face_blendshapes=True,

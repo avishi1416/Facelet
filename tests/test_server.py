@@ -45,3 +45,18 @@ def test_client_disconnect_does_not_stop_broadcast():
         task.cancel()
 
     asyncio.run(run())
+
+
+def test_static_server_works_from_any_folder(tmp_path, monkeypatch):
+    import urllib.request
+
+    from facelet.server import serve_static
+
+    monkeypatch.chdir(tmp_path)  # user started Python from some other folder
+    port = free_port()
+    httpd = serve_static(port=port)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/models/face.glb") as r:
+            assert r.status == 200
+    finally:
+        httpd.shutdown()
