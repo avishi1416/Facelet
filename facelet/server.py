@@ -1,13 +1,15 @@
 """Facelet sender: webcam -> tracker -> 61-byte frames -> every connected avatar page.
 
-Run `python -m facelet.server`. Serves the avatar page on http://<this-laptop>:8000/
-and the frames on ws://<this-laptop>:8765. Press q in the preview window to quit.
+Run `python -m facelet.server` (or double-click run.bat). Serves the avatar page on
+http://<this-laptop>:8000/ and the frames on ws://<this-laptop>:8765. Press Ctrl+C to stop.
+The camera picture (/camera.mjpg) is only ever served to this laptop itself.
 """
 import argparse
 import asyncio
 import csv
 import functools
 import http.server
+import ipaddress
 import os
 import socket
 import sys
@@ -43,13 +45,74 @@ async def serve_frames(frames, host="0.0.0.0", port=WS_PORT):
             broadcast(server.connections, data)  # skips viewers that have disconnected
 
 
-def serve_static(directory=ROOT / "web", port=HTTP_PORT):
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
-    handler.func.extensions_map = {
+def is_loopback(host):
+    return ipaddress.ip_address(host.removeprefix("::ffff:")).is_loopback
+
+
+class CameraFeed:
+    """Latest camera picture as JPEG, for the side-by-side view on this laptop only."""
+
+    def __init__(self):
+        self.jpeg = None
+        self.cond = threading.Condition()
+
+    def set(self, frame_bgr):
+        ok, buf = cv2.imencode(".jpg", frame_bgr, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        if ok:
+            with self.cond:
+                self.jpeg = buf.tobytes()
+                self.cond.notify_all()
+
+    def wait(self, previous, timeout=2.0):
+        """Next JPEG different from `previous` (or the current one after timeout)."""
+        with self.cond:
+            self.cond.wait_for(lambda: self.jpeg is not None and self.jpeg is not previous, timeout)
+            return self.jpeg
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
-        ".glb": "model/gltf-binary", ".js": "text/javascript", ".wasm": "application/wasm",
+        ".glb": "model/gltf-binary", ".vrm": "model/gltf-binary",
+        ".js": "text/javascript", ".wasm": "application/wasm",
     }
-    httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), handler)
+    camera = None
+
+    def do_GET(self):
+        if self.path.split("?")[0] != "/camera.mjpg":
+            return super().do_GET()
+        if self.camera is None or not is_loopback(self.client_address[0]):
+            return self.send_error(403, "The camera is only shown on the laptop running Facelet")
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        jpeg = None
+        try:
+            while True:
+                jpeg = self.camera.wait(jpeg)
+                if jpeg is None:
+                    continue
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg))
+                self.wfile.write(jpeg + b"\r\n")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # page closed
+
+    def log_message(self, *args):
+        pass  # keep the terminal readable
+
+
+class QuietServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # browser hanging up early is normal
+            super().handle_error(request, client_address)
+
+
+def serve_static(directory=ROOT / "web", port=HTTP_PORT, camera=None):
+    handler = functools.partial(type("H", (Handler,), {"camera": camera}), directory=directory)
+    httpd = QuietServer(("0.0.0.0", port), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
 
@@ -64,7 +127,7 @@ def lan_ip():
 
 
 def start_ws_thread():
-    """Asyncio loop in a background thread; the main thread keeps OpenCV (needed on Windows)."""
+    """Asyncio loop in a background thread; the main thread runs the camera loop."""
     loop = asyncio.new_event_loop()
     queue = asyncio.Queue()
 
@@ -87,10 +150,12 @@ def main():
         sys.exit(1)
     emotion_model = load_emotion_model()
 
-    serve_static()
+    camera = CameraFeed()
+    serve_static(camera=camera)
     loop, queue = start_ws_thread()
     print(f"Avatar page:  http://localhost:{HTTP_PORT}/")
     print(f"Viewer (call): http://{lan_ip()}:{HTTP_PORT}/?role=viewer")
+    print("Press Ctrl+C (or close this window) to stop.")
     webbrowser.open(f"http://localhost:{HTTP_PORT}/")
 
     os.makedirs(ROOT / "logs", exist_ok=True)
@@ -124,15 +189,14 @@ def main():
                 log_file.flush()
                 sec_start, frames_this_sec, bytes_this_sec, wire_this_sec = now, 0, 0, 0
             draw_preview(frame, face, fps, "" if emotion == NO_EMOTION else EMOTIONS[emotion])
-            cv2.imshow("Facelet - camera (stays on this laptop)", frame)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
+            camera.set(frame)
+    except KeyboardInterrupt:
+        pass
     except RuntimeError as e:  # camera unplugged or taken by another app mid-session
         print(e)
         sys.exit(1)
     finally:
         tracker.close()
-        cv2.destroyAllWindows()
         log_file.close()
         print(f"Log saved: {log_path}")
 

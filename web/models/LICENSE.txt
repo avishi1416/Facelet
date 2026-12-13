@@ -2,3 +2,12 @@ face.glb — "facecap.glb" from the three.js examples (three.js r170, examples/m
 Model by Face Cap — https://www.bannaflak.com/face-cap (credit as given on the three.js example page).
 three.js itself is MIT licensed (https://github.com/mrdoob/three.js/blob/dev/LICENSE).
 Used here for a non-commercial student project. Check Face Cap's terms before any public or commercial release.
+
+vrm/girl.vrm — "Sendagaya Shino" (千駄ヶ谷篠), VRoid Studio sample model by VRoid Project (pixiv).
+vrm/boy.vrm  — "Sakurada Fumiriya" (桜田史利矢), VRoid Studio sample model by VRoid Project (pixiv).
+Licence as embedded in each VRM file's metadata (VRoid Hub licence): allowed users = everyone,
+modification allowed, redistribution allowed, credit not required, personal and corporate commercial use allowed.
+https://hub.vroid.com/license?allowed_to_use_user=everyone&characterization_allowed_user=everyone&corporate_commercial_use=allow&credit=unnecessary&modification=allow&personal_commercial_use=profit&redistribution=allow&sexual_expression=allow&version=1&violent_expression=allow
+Files obtained from https://opengameart.org/content/vroid-studio-cc0-models
+
+three-vrm (vendor/three-vrm.module.min.js, v3.4.4) — (c) pixiv Inc., MIT licence.

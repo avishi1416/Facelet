@@ -6,20 +6,52 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     html, body { margin: 0; height: 100%; background: #1d1f24; color: #f2f2f2; font-family: system-ui, sans-serif; overflow: hidden; }
-    #emotion { position: absolute; top: 24px; width: 100%; text-align: center; font-size: 36px; font-weight: 600; }
+    #layout { display: flex; height: 100%; }
+    .pane { position: relative; flex: 1; min-width: 0; }
+    #cam-pane { display: flex; align-items: center; justify-content: center; background: #000; }
+    #cam { max-width: 100%; max-height: 100%; }
+    .pane-title { position: absolute; top: 12px; left: 16px; font-size: 14px; color: #aab; z-index: 1; }
+    #avatar-pane canvas { display: block; }
+    #controls { position: absolute; top: 10px; right: 16px; display: flex; gap: 10px; align-items: center; z-index: 1; }
+    #controls select { font-size: 14px; padding: 4px 6px; border-radius: 6px; }
+    .tone { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #555; cursor: pointer; padding: 0; }
+    .tone[aria-pressed="true"] { border-color: #fff; }
+    #emotion { position: absolute; top: 52px; width: 100%; text-align: center; font-size: 32px; font-weight: 600; pointer-events: none; }
     #stats { position: absolute; bottom: 16px; left: 16px; font: 14px/1.5 ui-monospace, monospace; color: #9ad; }
     #status { position: absolute; bottom: 16px; right: 16px; font-size: 14px; color: #f88; }
-    body.viewer #stats { display: none; }
+    body.viewer #cam-pane, body.viewer #stats { display: none; }
   </style>
   <!-- Tell the browser where "three" lives: our own copy, so it works without internet. -->
   <script type="importmap">
-    { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+    { "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/",
+                   "@pixiv/three-vrm": "./vendor/three-vrm.module.min.js" } }
   </script>
 </head>
 <body>
-  <div id="emotion"></div>
-  <div id="stats"></div>
-  <div id="status">Connecting…</div>
+  <div id="layout">
+    <!-- Left: your camera. Served only to this laptop; never sent to a viewer. -->
+    <div class="pane" id="cam-pane">
+      <div class="pane-title">Your camera (stays on this laptop)</div>
+      <img id="cam" alt="Your camera">
+    </div>
+    <!-- Right: the avatar, which is all a viewer ever sees. -->
+    <div class="pane" id="avatar-pane">
+      <div class="pane-title">Avatar</div>
+      <div id="controls">
+        <label>Avatar
+          <select id="avatar-select">
+            <option value="girl">Girl</option>
+            <option value="boy">Boy</option>
+            <option value="head">Realistic head (all 52 expressions)</option>
+          </select>
+        </label>
+        <span id="tones" role="group" aria-label="Skin tone"></span>
+      </div>
+      <div id="emotion"></div>
+      <div id="stats"></div>
+      <div id="status">Connecting…</div>
+    </div>
+  </div>
   <script type="module" src="avatar.js"></script>
 </body>
 </html>

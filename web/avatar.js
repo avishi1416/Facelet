@@ -1,9 +1,11 @@
-// Facelet avatar page: receives 61-byte face frames from Python and moves a 3D head.
-// No video or image ever arrives here — only numbers.
+// Facelet avatar page: receives 61-byte face frames from Python and moves a 3D avatar.
+// No video or image of the user arrives over the network — only numbers.
+// (The camera picture on the left comes from /camera.mjpg, which Python serves to this laptop only.)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
 // --- Same lists as facelet/protocol.py (order matters) ---
 const BLENDSHAPE_NAMES = [
@@ -20,58 +22,147 @@ const BLENDSHAPE_NAMES = [
 ];
 const EMOTIONS = ['Angry', 'Disgust', 'Fear', 'Happy', 'Sad', 'Surprise', 'Neutral'];
 const NO_EMOTION = 255;
+const idx = (name) => BLENDSHAPE_NAMES.indexOf(name);
 
-// Sender view shows data/latency stats; ?role=viewer shows only the avatar (the "call" view).
+// --- Avatars and skin tones the user can pick ---
+const AVATARS = {
+  girl: { file: 'models/vrm/girl.vrm', vrm: true },
+  boy: { file: 'models/vrm/boy.vrm', vrm: true },
+  head: { file: 'models/face.glb', vrm: false },
+};
+// Skin colour is the model's own skin texture multiplied by this colour ("original" = unchanged).
+const SKIN_TONES = { original: '#ffffff', light: '#f1d2bd', wheat: '#dcae8c', medium: '#bf8a64', brown: '#9a6545', deep: '#6e4430' };
+
+// Sender view shows camera + stats; ?role=viewer shows only the avatar (the "call" view).
 const isViewer = new URLSearchParams(location.search).get('role') === 'viewer';
 if (isViewer) document.body.classList.add('viewer');
+else document.getElementById('cam').src = '/camera.mjpg';
 
-// --- 3D scene: renderer, camera, light ---
+// --- 3D scene: renderer sized to the avatar pane, camera, lights ---
+const pane = document.getElementById('avatar-pane');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
-renderer.setSize(innerWidth, innerHeight);
-document.body.prepend(renderer.domElement);
+pane.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1d1f24);
-const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 1, 20);
-camera.position.set(0, 0, 6.5);  // far enough that the whole head fits
-scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(1, 1, 2);
+scene.add(sun);
 
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
+function resize() {
+  const w = pane.clientWidth, h = pane.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
-});
+}
+new ResizeObserver(resize).observe(pane);
 
-// --- Load the head. It is compressed (KTX2 textures + meshopt), so those decoders are needed. ---
-let head = null;          // the whole model; we rotate it
-const faceMeshes = [];    // meshes that have expression shapes (morph targets)
-const morphIndex = [];    // for each BLENDSHAPE_NAMES entry: list of [mesh, index] to set
+// --- Loader: handles the compressed realistic head (KTX2 + meshopt) and VRM avatars ---
+const ktx2 = new KTX2Loader().setTranscoderPath('vendor/addons/libs/basis/').detectSupport(renderer);
+const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+loader.register((parser) => new VRMLoaderPlugin(parser));
 
-// The head model names left/right shapes "eyeBlink_L"; MediaPipe says "eyeBlinkLeft".
+let current = null;  // { kind, root, vrm?, morphIndex?, flip? }
+let skinTone = localStorage.getItem('facelet-skin') || 'original';
+
+// The realistic head names left/right shapes "eyeBlink_L"; MediaPipe says "eyeBlinkLeft".
 function modelName(dict, name) {
   if (name in dict) return name;
   const alt = name.replace(/Left$/, '_L').replace(/Right$/, '_R');
   return alt in dict ? alt : null;
 }
 
-const ktx2 = new KTX2Loader().setTranscoderPath('vendor/addons/libs/basis/').detectSupport(renderer);
-new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder).load('models/face.glb', (gltf) => {
-  head = gltf.scene;
-  scene.add(head);
-  head.traverse((o) => { if (o.morphTargetDictionary) faceMeshes.push(o); });
-
-  const unmatched = [];
-  BLENDSHAPE_NAMES.forEach((name, i) => {
-    morphIndex[i] = [];
-    for (const mesh of faceMeshes) {
-      const n = modelName(mesh.morphTargetDictionary, name);
-      if (n !== null) morphIndex[i].push([mesh, mesh.morphTargetDictionary[n]]);
+function loadAvatar(kind) {
+  const status = document.getElementById('status');
+  status.textContent = 'Loading avatar…';
+  loader.load(AVATARS[kind].file, (gltf) => {
+    if (current) {  // remove the previous avatar and free its GPU memory
+      scene.remove(current.root);
+      VRMUtils.deepDispose(current.root);
     }
-    if (morphIndex[i].length === 0) unmatched.push(name);
+    current = AVATARS[kind].vrm ? setupVrm(gltf) : setupHead(gltf);
+    current.kind = kind;
+    applySkinTone();
+    status.textContent = '';
+  }, undefined, (err) => { status.textContent = 'Could not load avatar'; console.error(err); });
+}
+
+// VRoid avatar (girl/boy): face camera, drop arms from T-pose, frame head and shoulders.
+function setupVrm(gltf) {
+  const vrm = gltf.userData.vrm;
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  VRMUtils.combineSkeletons(gltf.scene);
+  VRMUtils.rotateVRM0(vrm);  // older VRM 0.x models face away from the camera by default
+  scene.add(vrm.scene);
+  // VRM 0.x bones have their x and z axes flipped compared to VRM 1.0.
+  const flip = vrm.meta.metaVersion === '0' ? -1 : 1;
+  const bone = (name) => vrm.humanoid.getNormalizedBoneNode(name);
+  bone('leftUpperArm').rotation.z = -1.2 * flip;   // arms down by the sides
+  bone('rightUpperArm').rotation.z = 1.2 * flip;
+  const headY = bone('head').getWorldPosition(new THREE.Vector3()).y;
+  camera.position.set(0, headY - 0.05, 1.1);
+  camera.lookAt(0, headY - 0.1, 0);
+  return { root: vrm.scene, vrm, flip };
+}
+
+// Realistic head: 52 shapes, matched by name.
+function setupHead(gltf) {
+  const root = gltf.scene;
+  scene.add(root);
+  const meshes = [];
+  root.traverse((o) => { if (o.morphTargetDictionary) meshes.push(o); });
+  const morphIndex = BLENDSHAPE_NAMES.map((name) => meshes
+    .map((m) => [m, modelName(m.morphTargetDictionary, name)])
+    .filter(([, n]) => n !== null)
+    .map(([m, n]) => [m, m.morphTargetDictionary[n]]));
+  camera.position.set(0, 0, 6.5);
+  camera.lookAt(0, 0, 0);
+  return { root, morphIndex };
+}
+
+// Tint skin materials. VRoid names them "..._SKIN"; on the realistic head the face is all skin.
+function applySkinTone() {
+  if (!current) return;
+  const color = new THREE.Color(SKIN_TONES[skinTone]);
+  current.root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      const isSkin = current.vrm ? /SKIN/.test(m.name) : o.morphTargetDictionary !== undefined;
+      if (!isSkin || !m.color) continue;
+      if (!m.userData.baseColor) m.userData.baseColor = m.color.clone();
+      m.color.copy(m.userData.baseColor).multiply(color);
+      if (m.shadeColorFactor) {  // VRoid toon shading also has a shadow colour
+        if (!m.userData.baseShade) m.userData.baseShade = m.shadeColorFactor.clone();
+        m.shadeColorFactor.copy(m.userData.baseShade).multiply(color);
+      }
+    }
   });
-  console.warn('Expressions with no matching shape on this model:', unmatched);
-});
+}
+
+// --- Controls: avatar choice and skin tone, remembered between visits ---
+const select = document.getElementById('avatar-select');
+select.value = localStorage.getItem('facelet-avatar') || 'girl';
+select.onchange = () => { localStorage.setItem('facelet-avatar', select.value); loadAvatar(select.value); };
+const tones = document.getElementById('tones');
+for (const [name, hex] of Object.entries(SKIN_TONES)) {
+  const b = document.createElement('button');
+  b.className = 'tone';
+  b.title = `Skin: ${name}`;
+  b.setAttribute('aria-label', `Skin tone ${name}`);
+  b.style.background = name === 'original' ? 'conic-gradient(#f6d7c3 0 50%, #ddd 0)' : hex;
+  b.setAttribute('aria-pressed', String(name === skinTone));
+  b.onclick = () => {
+    skinTone = name;
+    localStorage.setItem('facelet-skin', name);
+    tones.querySelectorAll('.tone').forEach((t) => t.setAttribute('aria-pressed', String(t === b)));
+    applySkinTone();
+  };
+  tones.append(b);
+}
+loadAvatar(select.value);
 
 // --- Decode one frame. Must match struct format "<B52B3bBI" in protocol.py. ---
 function unpack(buffer) {
@@ -86,15 +177,37 @@ function unpack(buffer) {
   };
 }
 
-// --- Apply a frame to the head ---
+// --- Apply a frame to whichever avatar is showing ---
 const DEG = Math.PI / 180;
+const avg = (b, a, c) => (b[idx(a)] + b[idx(c)]) / 2;
+
 function applyFrame(f) {
-  if (!head) return;  // model still loading
-  f.blendshapes.forEach((value, i) => {
-    for (const [mesh, idx] of morphIndex[i]) mesh.morphTargetInfluences[idx] = value;
-  });
-  // Signs chosen so the head turns like a mirror of the user (the webcam image is mirrored too).
-  head.rotation.set(-f.pitch * DEG, f.yaw * DEG, -f.roll * DEG);
+  if (!current) return;  // avatar still loading
+  const b = f.blendshapes;
+  if (current.vrm) {
+    // VRoid faces have ~12 expressions instead of 52, so combine MediaPipe's scores into them.
+    const e = current.vrm.expressionManager;
+    e.setValue('blinkLeft', b[idx('eyeBlinkLeft')]);
+    e.setValue('blinkRight', b[idx('eyeBlinkRight')]);
+    e.setValue('aa', b[idx('jawOpen')]);                     // open mouth
+    e.setValue('ou', b[idx('mouthPucker')]);                 // pucker / kiss
+    e.setValue('oh', b[idx('mouthFunnel')]);                 // round "o"
+    e.setValue('ee', avg(b, 'mouthStretchLeft', 'mouthStretchRight'));
+    e.setValue('happy', 0.7 * avg(b, 'mouthSmileLeft', 'mouthSmileRight'));  // 0.7: full "happy" closes the eyes
+    e.setValue('sad', avg(b, 'mouthFrownLeft', 'mouthFrownRight'));
+    e.setValue('angry', avg(b, 'browDownLeft', 'browDownRight'));
+    // Head turn shared between neck (40%) and head (60%); signs make it move like a mirror.
+    const s = current.flip;
+    const bone = (n) => current.vrm.humanoid.getNormalizedBoneNode(n);
+    for (const [name, share] of [['neck', 0.4], ['head', 0.6]]) {
+      bone(name).rotation.set(-f.pitch * DEG * share * s, f.yaw * DEG * share, -f.roll * DEG * share * s);
+    }
+  } else {
+    f.blendshapes.forEach((value, i) => {
+      for (const [mesh, k] of current.morphIndex[i]) mesh.morphTargetInfluences[k] = value;
+    });
+    current.root.rotation.set(-f.pitch * DEG, f.yaw * DEG, -f.roll * DEG);
+  }
   document.getElementById('emotion').textContent = f.emotion === NO_EMOTION ? '' : EMOTIONS[f.emotion];
 }
 
@@ -112,7 +225,7 @@ function connect() {
   const status = document.getElementById('status');
   const ws = new WebSocket(`ws://${location.hostname}:8765`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { status.textContent = ''; };
+  ws.onopen = () => { if (status.textContent.startsWith('Disconnected')) status.textContent = ''; };
   ws.onmessage = (e) => {
     bytesThisSecond += e.data.byteLength;
     const f = unpack(e.data);
@@ -123,8 +236,11 @@ function connect() {
 }
 connect();
 
-// --- Draw continuously ---
+// --- Draw continuously; vrm.update applies expressions and moves hair/clothes physics ---
+const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (current?.vrm) current.vrm.update(dt);
   renderer.render(scene, camera);
   if (drawnFrameTime !== null) {
     lastLatency = ((Date.now() % 2 ** 32) - drawnFrameTime + 2 ** 32) % 2 ** 32;

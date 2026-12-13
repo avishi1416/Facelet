@@ -19,8 +19,9 @@ MediaPipe is pinned to 0.10.21 because Windows Smart App Control blocks the newe
 
 **Double-click `run.bat`** (or run `.venv\Scripts\python -m facelet.server`).
 
-- A camera window opens. It stays on this laptop. Press **q** in it to stop.
-- The browser opens `http://localhost:8000/` with the avatar, the emotion label, data use and latency.
+- The browser opens `http://localhost:8000/`: **your camera on the left, the avatar on the right**, with the emotion label, data use and latency. The camera picture is served only to this laptop (other devices get "403"); a viewer never receives it.
+- Pick the avatar (**Girl**, **Boy**, or the **Realistic head**, which has all 52 expressions) and a **skin tone** at the top right. Your choice is remembered.
+- To stop: press **Ctrl+C** in the black window, or close it.
 - **Avatar call:** on a second laptop on the same Wi-Fi (or a phone hotspot), open the "Viewer (call)" address printed in the terminal, e.g. `http://192.168.x.x:8000/?role=viewer`. It shows only the avatar. When Windows asks, allow Python through the firewall. College Wi-Fi often blocks laptop-to-laptop connections, so use a hotspot if it doesn't connect.
 
 ## Deep-learning models
@@ -59,4 +60,5 @@ docs/       design and plan
 
 ## Credits
 
+Girl and boy avatars: VRoid Studio sample models "Sendagaya Shino" and "Sakurada Fumiriya" by VRoid Project (pixiv). Their embedded licence allows everyone to use, modify and redistribute them, with no credit required. They are shown with three-vrm (pixiv, MIT). VRoid faces have about 12 expressions, so Facelet combines MediaPipe's 52 scores into them: blink, mouth open, "o"/"u"/"e" shapes, smile, sad and angry.
 3D head model: "facecap.glb" from the three.js examples. The model is by Face Cap (https://www.bannaflak.com/face-cap); see `web/models/LICENSE.txt`. three.js is MIT licensed. MediaPipe is by Google (Apache 2.0).

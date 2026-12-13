@@ -60,3 +60,30 @@ def test_static_server_works_from_any_folder(tmp_path, monkeypatch):
             assert r.status == 200
     finally:
         httpd.shutdown()
+
+
+def test_camera_only_for_this_laptop():
+    from facelet.server import is_loopback
+
+    assert is_loopback("127.0.0.1") and is_loopback("::1")
+    assert not is_loopback("192.168.1.5")  # another laptop on the Wi-Fi must never get the camera
+
+
+def test_camera_stream_sends_jpeg_to_local_client():
+    import urllib.request
+
+    import numpy as np
+
+    from facelet.server import CameraFeed, serve_static
+
+    feed = CameraFeed()
+    feed.set(np.full((480, 640, 3), 128, np.uint8))
+    port = free_port()
+    httpd = serve_static(port=port, camera=feed)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/camera.mjpg", timeout=3) as r:
+            assert r.headers["Content-Type"].startswith("multipart/x-mixed-replace")
+            chunk = r.read(400)
+        assert b"image/jpeg" in chunk and b"\xff\xd8" in chunk  # JPEG start marker
+    finally:
+        httpd.shutdown()
