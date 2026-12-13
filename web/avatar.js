@@ -26,8 +26,9 @@ const idx = (name) => BLENDSHAPE_NAMES.indexOf(name);
 
 // --- Avatars and skin tones the user can pick ---
 const AVATARS = {
-  girl: { file: 'models/vrm/girl.vrm', vrm: true },
-  boy: { file: 'models/vrm/boy.vrm', vrm: true },
+  // restyle: material-name pattern -> new colour, or null to hide it (the uniform's bow/tie).
+  girl: { file: 'models/vrm/girl.vrm', vrm: true, restyle: { HAIR: '#7a5236', Tops: '#d2b48c', EyeIris: '#7a4a2a', Accessory: null } },
+  boy: { file: 'models/vrm/boy.vrm', vrm: true, restyle: { HAIR: '#4a423c', Tops: '#26262a', EyeIris: '#5a3a24', Accessory: null } },
   head: { file: 'models/face.glb', vrm: false },
 };
 // Skin colour is the model's own skin texture multiplied by this colour ("original" = unchanged).
@@ -85,9 +86,11 @@ function loadAvatar(kind) {
     }
     current = AVATARS[kind].vrm ? setupVrm(gltf) : setupHead(gltf);
     current.kind = kind;
+    restyle(current.root, AVATARS[kind].restyle || {});
     applySkinTone();
     status.textContent = '';
-  }, undefined, (err) => { status.textContent = 'Could not load avatar'; console.error(err); });
+    console.log(`Avatar loaded: ${kind}`);
+  }, undefined, (err) => { status.textContent = 'Could not load avatar'; console.error('Avatar load failed:', kind, err); });
 }
 
 // VRoid avatar (girl/boy): face camera, drop arms from T-pose, frame head and shoulders.
@@ -124,6 +127,54 @@ function setupHead(gltf) {
   return { root, morphIndex };
 }
 
+// Repaint a texture in a new colour while keeping its light and shadow (hair strands, fabric folds):
+// each pixel's brightness, normalised so the texture's average brightness becomes ~0.8, times the colour.
+function recolorTexture(tex, hex) {
+  const img = tex.image;
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width; canvas.height = img.height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const px = data.data;
+  let sum = 0, count = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 16) continue;  // ignore transparent pixels
+    sum += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    count++;
+  }
+  const gain = count ? 0.8 * 255 / Math.max(sum / count, 1) : 1;
+  const c = new THREE.Color(hex);
+  for (let i = 0; i < px.length; i += 4) {
+    const l = Math.min(1, (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) * gain / 255);
+    px[i] = 255 * c.r * l; px[i + 1] = 255 * c.g * l; px[i + 2] = 255 * c.b * l;
+  }
+  ctx.putImageData(data, 0, 0);
+  const out = new THREE.CanvasTexture(canvas);
+  for (const k of ['flipY', 'colorSpace', 'wrapS', 'wrapT', 'magFilter', 'minFilter', 'channel']) out[k] = tex[k];
+  out.offset.copy(tex.offset); out.repeat.copy(tex.repeat);
+  return out;
+}
+
+function restyle(root, rules) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      const rule = Object.keys(rules).find((pattern) => m.name.includes(pattern));
+      if (!rule) continue;
+      if (rules[rule] === null) { m.visible = false; continue; }
+      // Base colour, shadow colour and the shiny "matcap" highlight all get the new colour.
+      for (const key of ['map', 'shadeMultiplyTexture', 'matcapTexture']) {
+        if (m[key]?.image) m[key] = recolorTexture(m[key], rules[rule]);
+      }
+      if (m.emissive) m.emissive.set(0x000000);  // VRoid hair glows in its old colour; switch that off
+      if (m.color) m.color.set(0xffffff);
+      if (m.shadeColorFactor) m.shadeColorFactor.set(0xb0b0b0);  // gentle shadow tone
+      m.needsUpdate = true;
+    }
+  });
+}
+
 // Tint skin materials. VRoid names them "..._SKIN"; on the realistic head the face is all skin.
 function applySkinTone() {
   if (!current) return;
@@ -145,7 +196,9 @@ function applySkinTone() {
 
 // --- Controls: avatar choice and skin tone, remembered between visits ---
 const select = document.getElementById('avatar-select');
-select.value = localStorage.getItem('facelet-avatar') || 'girl';
+// ?avatar=girl|boy|head in the address picks the avatar (handy for the call viewer); otherwise last choice.
+const fromUrl = new URLSearchParams(location.search).get('avatar');
+select.value = (fromUrl in AVATARS && fromUrl) || localStorage.getItem('facelet-avatar') || 'girl';
 select.onchange = () => { localStorage.setItem('facelet-avatar', select.value); loadAvatar(select.value); };
 const tones = document.getElementById('tones');
 for (const [name, hex] of Object.entries(SKIN_TONES)) {

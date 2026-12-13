@@ -60,5 +60,5 @@ docs/       design and plan
 
 ## Credits
 
-Girl and boy avatars: VRoid Studio sample models "Sendagaya Shino" and "Sakurada Fumiriya" by VRoid Project (pixiv). Their embedded licence allows everyone to use, modify and redistribute them, with no credit required. They are shown with three-vrm (pixiv, MIT). VRoid faces have about 12 expressions, so Facelet combines MediaPipe's 52 scores into them: blink, mouth open, "o"/"u"/"e" shapes, smile, sad and angry.
+Girl and boy avatars (restyled in code in `web/avatar.js`: hair, eye and top colours changed, uniform bow/tie hidden): VRoid Studio sample models "Sendagaya Shino" and "Sakurada Fumiriya" by VRoid Project (pixiv). Their embedded licence allows everyone to use, modify and redistribute them, with no credit required. They are shown with three-vrm (pixiv, MIT). VRoid faces have about 12 expressions, so Facelet combines MediaPipe's 52 scores into them: blink, mouth open, "o"/"u"/"e" shapes, smile, sad and angry.
 3D head model: "facecap.glb" from the three.js examples. The model is by Face Cap (https://www.bannaflak.com/face-cap); see `web/models/LICENSE.txt`. three.js is MIT licensed. MediaPipe is by Google (Apache 2.0).
