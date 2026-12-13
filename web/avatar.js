@@ -102,9 +102,10 @@ function setupVrm(gltf) {
   const bone = (name) => vrm.humanoid.getNormalizedBoneNode(name);
   bone('leftUpperArm').rotation.z = -1.2 * flip;   // arms down by the sides
   bone('rightUpperArm').rotation.z = 1.2 * flip;
+  // Head-and-shoulders framing, like a profile picture: from just below the shoulders to above the hair.
   const headY = bone('head').getWorldPosition(new THREE.Vector3()).y;
-  camera.position.set(0, headY - 0.05, 1.1);
-  camera.lookAt(0, headY - 0.1, 0);
+  camera.position.set(0, headY + 0.02, 0.95);
+  camera.lookAt(0, headY + 0.02, 0);
   return { root: vrm.scene, vrm, flip };
 }
 
