@@ -69,6 +69,25 @@ This is the project's own deep-learning model, trained from scratch rather than 
 
 Training runs in Google Colab: [`training/train_emotion.ipynb`](training/train_emotion.ipynb).
 
+### Emotion model results (FER-2013 test set, 7,178 images)
+
+**Test accuracy: 64.9%** (macro F1 0.623). Human accuracy on FER-2013 is reported at around 65%.
+
+| Emotion  | Precision | Recall | F1    |
+|----------|-----------|--------|-------|
+| Angry    | 0.576     | 0.603  | 0.589 |
+| Disgust  | 0.482     | 0.712  | 0.575 |
+| Fear     | 0.532     | 0.385  | 0.446 |
+| Happy    | 0.905     | 0.818  | 0.859 |
+| Sad      | 0.551     | 0.512  | 0.531 |
+| Surprise | 0.712     | 0.805  | 0.756 |
+| Neutral  | 0.542     | 0.689  | 0.607 |
+
+<p align="center">
+  <img src="training/results/confusion_matrix.png" width="440" alt="Confusion matrix">
+  <img src="training/results/curves.png" width="520" alt="Training and validation curves">
+</p>
+
 ## Frame format
 
 Defined in [`facelet/protocol.py`](facelet/protocol.py) as `struct "<B52B3bBI"`:
@@ -90,7 +109,7 @@ Defined in [`facelet/protocol.py`](facelet/protocol.py) as `struct "<B52B3bBI"`:
 | H.264 baseline, same camera  | 42.5 KB/s (640×480, 30 FPS, CRF 23; short static clip)    |
 | Camera-to-screen latency     | About 78 ms                                               |
 | Frame rate                   | 12–17 FPS on a laptop on battery                          |
-| Emotion CNN test accuracy    | Reported in `training/results/` after training            |
+| Emotion CNN test accuracy    | 64.9% on FER-2013 (7 classes)                             |
 
 The baseline is compressed H.264, as real calls use, not raw video. Movement increases the video bitrate, while the avatar payload stays fixed.
 
@@ -113,7 +132,7 @@ run.bat
   .venv\Scripts\python -m measure.video_baseline --seconds 60 --avatar-log logs\session-XXXX.csv
   ```
 
-- **Emotion model:** run the training notebook in Google Colab. Place `emotion_cnn.onnx` in `models/`, and in `web/models/` for the browser version.
+- **Emotion model:** the trained model is included in the repository. To retrain it, run the notebook in Google Colab and replace `emotion_cnn.onnx` in both `models/` and `web/models/`.
 - **Tests:**
 
   ```
