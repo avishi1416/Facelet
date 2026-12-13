@@ -17,3 +17,14 @@ def test_extract_orders_by_name():
     result = SimpleNamespace(face_landmarks=[lm], face_blendshapes=[cats], facial_transformation_matrixes=[np.eye(4)])
     f = extract_face_frame(result)
     assert np.isclose(f.blendshapes[25], 0.9) and f.landmarks.shape == (478, 2) and f.yaw == 0
+
+
+def test_open_camera_failure_message(monkeypatch):
+    import cv2
+    import pytest
+
+    from facelet.tracker import open_camera
+
+    monkeypatch.setattr(cv2, "VideoCapture", lambda i, *a: SimpleNamespace(isOpened=lambda: False, set=lambda *a: None, release=lambda: None))
+    with pytest.raises(RuntimeError, match=r"Could not open webcam \(index 3\)"):
+        open_camera(3)
