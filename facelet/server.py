@@ -19,7 +19,8 @@ from pathlib import Path
 import cv2
 from websockets.asyncio.server import broadcast, serve
 
-from facelet.protocol import NO_EMOTION, pack
+from facelet.emotion import load_emotion_model
+from facelet.protocol import EMOTIONS, NO_EMOTION, pack
 from facelet.tracker import Tracker, draw_preview
 
 ROOT = Path(__file__).resolve().parent.parent  # project folder, so it works from any terminal folder
@@ -81,6 +82,7 @@ def main():
     except RuntimeError as e:
         print(e)
         sys.exit(1)
+    emotion_model = load_emotion_model()
 
     serve_static()
     loop, queue = start_ws_thread()
@@ -97,12 +99,18 @@ def main():
     start = sec_start = time.perf_counter()
     frames_this_sec = bytes_this_sec = 0
     fps = 0.0
+    face_count, emotion = 0, NO_EMOTION
     try:
         while True:
             frame, face = tracker.read()
             frames_this_sec += 1
-            if face is not None:
-                data = pack(face.blendshapes, face.yaw, face.pitch, face.roll, NO_EMOTION, int(time.time() * 1000))
+            if face is None:
+                emotion = NO_EMOTION
+            else:
+                if emotion_model and face_count % 5 == 0:  # emotions change slowly; every 5th frame keeps FPS up
+                    emotion, _ = emotion_model.predict(frame, face.landmarks)
+                face_count += 1
+                data = pack(face.blendshapes, face.yaw, face.pitch, face.roll, emotion, int(time.time() * 1000))
                 loop.call_soon_threadsafe(queue.put_nowait, data)
                 bytes_this_sec += len(data)
             now = time.perf_counter()
@@ -111,7 +119,7 @@ def main():
                 log.writerow([round(now - start, 1), round(fps, 1), bytes_this_sec])
                 log_file.flush()
                 sec_start, frames_this_sec, bytes_this_sec = now, 0, 0
-            draw_preview(frame, face, fps)
+            draw_preview(frame, face, fps, "" if emotion == NO_EMOTION else EMOTIONS[emotion])
             cv2.imshow("Facelet - camera (stays on this laptop)", frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
