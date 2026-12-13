@@ -24,9 +24,10 @@ export const GAINS = {
 
 const DEG = 180 / Math.PI;
 
-// Head matrix (16 numbers, read row by row exactly as Python reshapes them) -> [yaw, pitch, roll] degrees.
+// Head matrix -> [yaw, pitch, roll] degrees. MediaPipe for the web gives the 16 numbers column by column;
+// read that way, the angles match the Python version on the same photo (see tests/js).
 export function matrixToAngles(m) {
-  const r = (i, j) => m[i * 4 + j];
+  const r = (i, j) => m[j * 4 + i];
   const yaw = Math.atan2(r(0, 2), r(2, 2));
   const pitch = Math.asin(Math.max(-1, Math.min(1, -r(1, 2))));
   const roll = Math.atan2(r(1, 0), r(1, 1));

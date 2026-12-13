@@ -74,7 +74,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         ".glb": "model/gltf-binary", ".vrm": "model/gltf-binary",
-        ".js": "text/javascript", ".wasm": "application/wasm",
+        ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
     }
     camera = None
 
@@ -142,7 +142,18 @@ def start_ws_thread():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument("--preview-website", action="store_true",
+                        help="only serve web/ and open the website version (tracking in the browser)")
     args = parser.parse_args()
+    if args.preview_website:
+        serve_static()
+        print(f"Website preview: http://localhost:{HTTP_PORT}/   (press Ctrl+C to stop)")
+        webbrowser.open(f"http://localhost:{HTTP_PORT}/")
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            return
     try:
         tracker = Tracker(camera_index=args.camera)
     except RuntimeError as e:
@@ -153,10 +164,10 @@ def main():
     camera = CameraFeed()
     serve_static(camera=camera)
     loop, queue = start_ws_thread()
-    print(f"Avatar page:  http://localhost:{HTTP_PORT}/")
+    print(f"Avatar page:  http://localhost:{HTTP_PORT}/?source=python")
     print(f"Viewer (call): http://{lan_ip()}:{HTTP_PORT}/?role=viewer")
     print("Press Ctrl+C (or close this window) to stop.")
-    webbrowser.open(f"http://localhost:{HTTP_PORT}/")
+    webbrowser.open(f"http://localhost:{HTTP_PORT}/?source=python")
 
     os.makedirs(ROOT / "logs", exist_ok=True)
     log_path = ROOT / time.strftime("logs/session-%Y%m%d-%H%M%S.csv")

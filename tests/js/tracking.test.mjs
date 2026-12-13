@@ -1,4 +1,4 @@
-// Run: node --test tests/js/   (same cases as tests/test_filters.py, test_tracker.py, test_emotion.py)
+// Run: node --test tests/js/tracking.test.mjs   (same cases as tests/test_filters.py, test_tracker.py, test_emotion.py)
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -7,7 +7,9 @@ import {
 } from '../../web/tracking.js';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
-const rowMajor = (rows) => rows.flat();  // MediaPipe's 4x4 as the same 16 numbers Python reshapes
+// MediaPipe for the web gives the 4x4 head matrix column by column (checked against the Python
+// version on the same photo: reading it row by row turned the head the wrong way).
+const rowMajor = (rows) => rows[0].map((_, c) => rows.map((row) => row[c])).flat();  // rows -> column-major data
 
 test('names: 52 in MediaPipe order', () => {
   assert.equal(BLENDSHAPE_NAMES.length, 52);

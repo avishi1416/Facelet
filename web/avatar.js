@@ -7,19 +7,11 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
-// --- Same lists as facelet/protocol.py (order matters) ---
-const BLENDSHAPE_NAMES = [
-  '_neutral', 'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
-  'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight', 'eyeBlinkLeft', 'eyeBlinkRight',
-  'eyeLookDownLeft', 'eyeLookDownRight', 'eyeLookInLeft', 'eyeLookInRight', 'eyeLookOutLeft',
-  'eyeLookOutRight', 'eyeLookUpLeft', 'eyeLookUpRight', 'eyeSquintLeft', 'eyeSquintRight',
-  'eyeWideLeft', 'eyeWideRight', 'jawForward', 'jawLeft', 'jawOpen', 'jawRight', 'mouthClose',
-  'mouthDimpleLeft', 'mouthDimpleRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthFunnel',
-  'mouthLeft', 'mouthLowerDownLeft', 'mouthLowerDownRight', 'mouthPressLeft', 'mouthPressRight',
-  'mouthPucker', 'mouthRight', 'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower',
-  'mouthShrugUpper', 'mouthSmileLeft', 'mouthSmileRight', 'mouthStretchLeft', 'mouthStretchRight',
-  'mouthUpperUpLeft', 'mouthUpperUpRight', 'noseSneerLeft', 'noseSneerRight',
-];
+// Shared with the browser tracker; same order as facelet/protocol.py.
+import {
+  BLENDSHAPE_NAMES, Smoother, applyGains, blendshapesFromCategories, faceBox, matrixToAngles, mirrorFace,
+} from 'facelet-tracking';
+
 const EMOTIONS = ['Angry', 'Disgust', 'Fear', 'Happy', 'Sad', 'Surprise', 'Neutral'];
 const NO_EMOTION = 255;
 const idx = (name) => BLENDSHAPE_NAMES.indexOf(name);
@@ -34,10 +26,19 @@ const AVATARS = {
 // Skin colour is the model's own skin texture multiplied by this colour ("original" = unchanged).
 const SKIN_TONES = { original: '#ffffff', light: '#f1d2bd', wheat: '#dcae8c', medium: '#bf8a64', brown: '#9a6545', deep: '#6e4430' };
 
-// Sender view shows camera + stats; ?role=viewer shows only the avatar (the "call" view).
-const isViewer = new URLSearchParams(location.search).get('role') === 'viewer';
+// Where face data comes from:
+//   website (default)   - this browser tracks the camera itself; nothing is sent anywhere
+//   ?source=python      - the Python server (run.bat) tracks and sends frames; camera picture from /camera.mjpg
+//   ?role=viewer        - avatar only, frames from another laptop's Python server (the "call" view)
+const params = new URLSearchParams(location.search);
+const isViewer = params.get('role') === 'viewer';
+const mode = isViewer ? 'viewer' : params.get('source') === 'python' ? 'python' : 'website';
 if (isViewer) document.body.classList.add('viewer');
-else document.getElementById('cam').src = '/camera.mjpg';
+if (mode === 'python') {
+  const cam = document.getElementById('cam');
+  cam.src = '/camera.mjpg';
+  cam.hidden = false;
+}
 
 // --- 3D scene: renderer sized to the avatar pane, camera, lights ---
 const pane = document.getElementById('avatar-pane');
@@ -304,7 +305,8 @@ function applyFrame(f) {
 let bytesThisSecond = 0, lastLatency = 0, drawnFrameTime = null;
 setInterval(() => {
   document.getElementById('stats').textContent =
-    `Data: ${(bytesThisSecond / 1024).toFixed(2)} KB/s   Latency (camera to screen): ${lastLatency} ms`;
+    `${mode === 'website' ? 'Data a call would send' : 'Data'}: ${(bytesThisSecond / 1024).toFixed(2)} KB/s   ` +
+    `Latency (camera to screen): ${lastLatency} ms`;
   bytesThisSecond = 0;
 }, 1000);
 
@@ -323,7 +325,120 @@ function connect() {
   };
   ws.onclose = () => { status.textContent = 'Disconnected — retrying'; setTimeout(connect, 2000); };
 }
-connect();
+if (mode === 'website') setupWebsiteCamera();
+else connect();
+
+// --- Website mode: track the face in this browser with MediaPipe (same models as the Python version) ---
+const FRAME_BYTES = 61;  // what one frame would cost in a call (see facelet/protocol.py)
+
+function setupWebsiteCamera() {
+  const start = document.getElementById('start');
+  const note = document.getElementById('cam-note');
+  const status = document.getElementById('status');
+  status.textContent = '';
+  // Start straight away (the browser asks for permission); the button is only for retrying.
+  const begin = async () => {
+    start.hidden = true;
+    note.textContent = 'Starting camera…';
+    let video;
+    try {
+      video = document.getElementById('video');
+      video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });
+      await video.play();
+      video.hidden = false;
+    } catch (err) {
+      start.hidden = false;
+      note.textContent = 'Camera blocked or busy. Allow camera access for this site (and close other apps using it), then try again.';
+      console.error(err);
+      return;
+    }
+    note.textContent = 'Loading face tracker…';
+    const landmarker = await createLandmarker();
+    const emotion = await loadBrowserEmotionModel();
+    note.textContent = '';
+    trackLoop(video, landmarker, emotion);
+  };
+  start.onclick = begin;
+  begin();
+}
+
+async function createLandmarker() {
+  const { FilesetResolver, FaceLandmarker } = await import('./vendor/mediapipe/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(new URL('vendor/mediapipe/wasm', location.href).href);
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: new URL('models/face_landmarker.task', location.href).href, delegate },
+    runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
+  });
+  try {
+    return await FaceLandmarker.createFromOptions(files, options('GPU'));  // faster where available
+  } catch {
+    return FaceLandmarker.createFromOptions(files, options('CPU'));
+  }
+}
+
+function trackLoop(video, landmarker, emotion) {
+  const blendSmoother = new Smoother(), angleSmoother = new Smoother();
+  let lastVideoTime = -1, faceCount = 0, emotionId = NO_EMOTION, lastTs = 0;
+  const step = () => {
+    if (video.currentTime !== lastVideoTime) {  // only new camera frames
+      lastVideoTime = video.currentTime;
+      const capturedMs = Date.now();
+      const ts = Math.max(performance.now(), lastTs + 1);  // MediaPipe needs increasing timestamps
+      lastTs = ts;
+      const result = landmarker.detectForVideo(video, ts);
+      if (result.faceLandmarks.length) {
+        const [yaw, pitch, roll] = matrixToAngles(result.facialTransformationMatrixes[0].data);
+        const face = mirrorFace({ blendshapes: blendshapesFromCategories(result.faceBlendshapes[0].categories), yaw, pitch, roll });
+        const [sYaw, sPitch, sRoll] = angleSmoother.update([face.yaw, face.pitch, face.roll]);
+        if (emotion && faceCount % 5 === 0) emotionId = emotion(video, result.faceLandmarks[0]);  // emotions change slowly
+        faceCount++;
+        applyFrame({
+          blendshapes: applyGains(blendSmoother.update(face.blendshapes)),
+          yaw: sYaw, pitch: sPitch, roll: sRoll, emotion: emotionId, tMs: capturedMs % 2 ** 32,
+        });
+        drawnFrameTime = capturedMs % 2 ** 32;
+        bytesThisSecond += FRAME_BYTES;
+        if (faceCount === 1) console.log(`Face tracked: yaw ${sYaw.toFixed(0)} pitch ${sPitch.toFixed(0)} roll ${sRoll.toFixed(0)}`);
+      } else {
+        emotionId = NO_EMOTION;  // no face: the avatar holds its last pose
+      }
+    }
+    requestAnimationFrame(step);
+  };
+  step();
+}
+
+// Emotion CNN in the browser (onnxruntime-web). Only if models/emotion_cnn.onnx has been trained and added.
+async function loadBrowserEmotionModel() {
+  const url = 'models/emotion_cnn.onnx';
+  const found = await fetch(url, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
+  if (!found) return null;
+  const ort = await import('./vendor/ort/ort.wasm.min.mjs');
+  ort.env.wasm.wasmPaths = new URL('vendor/ort/', location.href).href;
+  ort.env.wasm.numThreads = 1;  // works without special server headers
+  const session = await ort.InferenceSession.create(url);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 48;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const input = new Float32Array(48 * 48);
+  let busy = false, last = NO_EMOTION;
+  // Same preprocessing as facelet/emotion.py: face box, grayscale, 48x48, /255.
+  return (video, landmarks) => {
+    if (!busy) {
+      busy = true;
+      const [x0, y0, x1, y1] = faceBox(landmarks, video.videoWidth, video.videoHeight);
+      ctx.drawImage(video, x0, y0, x1 - x0, y1 - y0, 0, 0, 48, 48);
+      const px = ctx.getImageData(0, 0, 48, 48).data;
+      for (let i = 0; i < input.length; i++) input[i] = (0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]) / 255;
+      const feeds = { [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 48, 48, 1]) };
+      session.run(feeds).then((out) => {
+        const probs = out[session.outputNames[0]].data;
+        last = probs.indexOf(Math.max(...probs));
+      }).finally(() => { busy = false; });
+    }
+    return last;  // the previous result while the model is busy (it runs asynchronously)
+  };
+}
 
 // --- Draw continuously; vrm.update applies expressions and moves hair/clothes physics ---
 const clock = new THREE.Clock();

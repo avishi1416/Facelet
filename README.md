@@ -4,6 +4,15 @@ Facelet turns your webcam into a live 3D avatar that copies your face: blinks, s
 
 Your camera video **never leaves your laptop**. Only 52 small expression numbers are sent (61 bytes per frame, about **1–2 KB/s**), far less than a normal video call. That makes it useful for online classes and meetings on weak internet, and for people who don't want to show their face or room.
 
+## Website version (no install)
+
+Open the Facelet website link, allow the camera, and the avatar copies you. It works on laptops and phones. Face tracking runs **inside your browser**: the same MediaPipe models as the Python version, ported in `web/tracking.js`. Your camera picture is never uploaded anywhere. The website is just files, served by GitHub Pages from the `web/` folder (see `.github/workflows/pages.yml`).
+
+- **Preview locally:** double-click `preview_website.bat`, which opens `http://localhost:8000/`. Close `run.bat` first, because both use port 8000.
+- **Emotion label on the website:** once you add `models/emotion_cnn.onnx` to `web/models/`, it runs in the browser with onnxruntime-web.
+- The data meter shows what a call *would* send (61 bytes per frame); nothing is actually sent.
+- JavaScript tests: `node --test tests/js/tracking.test.mjs`. They use the same cases as the Python tests. The head-angle maths was also checked against the Python version on the same photo.
+
 ## Setup (once)
 
 Windows, Python 3.11:
@@ -19,7 +28,7 @@ MediaPipe is pinned to 0.10.21 because Windows Smart App Control blocks the newe
 
 **Double-click `run.bat`** (or run `.venv\Scripts\python -m facelet.server`).
 
-- The browser opens `http://localhost:8000/`: **your camera on the left, the avatar on the right**, with the emotion label, data use and latency. The camera picture is served only to this laptop (other devices get "403"); a viewer never receives it.
+- The browser opens `http://localhost:8000/?source=python`: **your camera on the left, the avatar on the right**, with the emotion label, data use and latency. The camera picture is served only to this laptop (other devices get "403"); a viewer never receives it.
 - Pick the avatar (**Girl**, **Boy**, or the **Realistic head**, which has all 52 expressions) and a **skin tone** at the top right. Your choice is remembered.
 - To stop: press **Ctrl+C** in the black window, or close it.
 - **Avatar call:** on a second laptop on the same Wi-Fi (or a phone hotspot), open the "Viewer (call)" address printed in the terminal, e.g. `http://192.168.x.x:8000/?role=viewer`. It shows only the avatar. When Windows asks, allow Python through the firewall. College Wi-Fi often blocks laptop-to-laptop connections, so use a hotspot if it doesn't connect.
