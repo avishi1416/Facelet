@@ -34,7 +34,7 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x1d1f24);
 const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 1, 20);
-camera.position.set(0, 0, 5);
+camera.position.set(0, 0, 6.5);  // far enough that the whole head fits
 scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 3));
 
 addEventListener('resize', () => {
