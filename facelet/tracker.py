@@ -23,6 +23,7 @@ class FaceFrame:
     pitch: float
     roll: float
     landmarks: np.ndarray  # shape (478, 2), normalised x, y
+    captured_ms: int = 0  # wall-clock ms when the camera frame was grabbed (for end-to-end latency)
 
 
 def extract_face_frame(result):
@@ -38,15 +39,20 @@ def extract_face_frame(result):
 
 def open_camera(index=0):
     cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)  # DirectShow opens fast on Windows
-    if not cap.isOpened():
-        cap.release()
-        raise RuntimeError(
-            f"Could not open webcam (index {index}). Close other apps using the camera "
-            "or check Windows camera privacy settings."
-        )
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    return cap
+    if cap.isOpened():
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        # A busy camera can "open" yet send nothing; a privacy-blocked one sends black frames.
+        # Cameras also send a few black frames while warming up, so try several.
+        for _ in range(30):
+            ok, frame = cap.read()
+            if ok and frame is not None and frame.max() > 0:
+                return cap
+    cap.release()
+    raise RuntimeError(
+        f"Could not open webcam (index {index}). Close other apps using the camera "
+        "or check Windows camera privacy settings."
+    )
 
 
 class Tracker:
@@ -67,6 +73,7 @@ class Tracker:
     def read(self):
         """Returns (mirrored BGR frame, FaceFrame or None)."""
         ok, frame = self.cap.read()
+        captured_ms = int(time.time() * 1000)
         if not ok:
             raise RuntimeError("Webcam stopped sending frames.")
         frame = cv2.flip(frame, 1)  # mirror before detection, so the avatar behaves like a mirror
@@ -75,6 +82,7 @@ class Tracker:
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         face = extract_face_frame(self.landmarker.detect_for_video(image, ts))
         if face is not None:
+            face.captured_ms = captured_ms
             face.blendshapes = apply_gains(self.blend_smoother.update(face.blendshapes))
             face.yaw, face.pitch, face.roll = self.angle_smoother.update([face.yaw, face.pitch, face.roll])
         return frame, face
@@ -113,6 +121,9 @@ def main():
             cv2.imshow("Facelet - tracker", frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
+    except RuntimeError as e:  # camera unplugged or taken by another app mid-session
+        print(e)
+        sys.exit(1)
     finally:
         tracker.close()
         cv2.destroyAllWindows()

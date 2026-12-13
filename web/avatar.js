@@ -98,11 +98,12 @@ function applyFrame(f) {
   document.getElementById('emotion').textContent = f.emotion === NO_EMOTION ? '' : EMOTIONS[f.emotion];
 }
 
-// --- Stats: bytes received in the last second and latency (meaningful when on the same laptop) ---
-let bytesThisSecond = 0, lastLatency = 0;
+// --- Stats: bytes received in the last second, and latency from camera grab to frame drawn
+//     (clocks only agree when sender and page are on the same laptop) ---
+let bytesThisSecond = 0, lastLatency = 0, drawnFrameTime = null;
 setInterval(() => {
   document.getElementById('stats').textContent =
-    `Data: ${(bytesThisSecond / 1024).toFixed(2)} KB/s   Latency: ${lastLatency} ms`;
+    `Data: ${(bytesThisSecond / 1024).toFixed(2)} KB/s   Latency (camera to screen): ${lastLatency} ms`;
   bytesThisSecond = 0;
 }, 1000);
 
@@ -115,12 +116,18 @@ function connect() {
   ws.onmessage = (e) => {
     bytesThisSecond += e.data.byteLength;
     const f = unpack(e.data);
-    lastLatency = ((Date.now() % 2 ** 32) - f.tMs + 2 ** 32) % 2 ** 32;
     applyFrame(f);
+    drawnFrameTime = f.tMs;  // latency is measured once this frame is actually rendered
   };
   ws.onclose = () => { status.textContent = 'Disconnected — retrying'; setTimeout(connect, 2000); };
 }
 connect();
 
 // --- Draw continuously ---
-renderer.setAnimationLoop(() => renderer.render(scene, camera));
+renderer.setAnimationLoop(() => {
+  renderer.render(scene, camera);
+  if (drawnFrameTime !== null) {
+    lastLatency = ((Date.now() % 2 ** 32) - drawnFrameTime + 2 ** 32) % 2 ** 32;
+    drawnFrameTime = null;
+  }
+});

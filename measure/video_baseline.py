@@ -15,10 +15,13 @@ ROOT = Path(__file__).resolve().parent.parent
 W, H, FPS = 640, 480, 30
 
 
-def avatar_kbps(log_path):
-    """Mean KB/s Facelet sent, over seconds where a face was present (conservative: no-face seconds send 0)."""
+def avatar_kbps(log_path, column="bytes_sent"):
+    """Mean KB/s Facelet sent, over seconds where a face was present (conservative: no-face seconds send 0).
+
+    column="bytes_sent" is the frame content; "wire_bytes" adds WebSocket + TCP/IP headers per frame.
+    """
     with open(log_path, newline="") as f:
-        sent = [int(r["bytes_sent"]) for r in csv.DictReader(f) if int(r["bytes_sent"]) > 0]
+        sent = [int(r[column]) for r in csv.DictReader(f) if int(r["bytes_sent"]) > 0]
     if not sent:
         raise ValueError(f"No seconds with a face in {log_path}")
     return sum(sent) / len(sent) / 1024
@@ -66,9 +69,14 @@ def main():
     video = record_h264(args.seconds, args.camera, out)
     print(f"H.264 video ({W}x{H}, {FPS} fps, CRF 23): {video:.1f} KB/s   (file: {out})")
     if args.avatar_log:
-        avatar = avatar_kbps(args.avatar_log)
-        print(f"Facelet avatar:                       {avatar:.2f} KB/s")
-        print(f"Facelet uses {video / avatar:.0f}x less data than video.")
+        content = avatar_kbps(args.avatar_log)
+        print(f"Facelet avatar, frame content:        {content:.2f} KB/s  ({video / content:.0f}x less than video)")
+        try:
+            wire = avatar_kbps(args.avatar_log, column="wire_bytes")
+            print(f"Facelet avatar, with network headers: {wire:.2f} KB/s  ({video / wire:.0f}x less than video)")
+        except KeyError:
+            print("(This log is from an older run without the wire_bytes column.)")
+        print("Report the 'with network headers' figure: it is the fair one.")
 
 
 if __name__ == "__main__":
