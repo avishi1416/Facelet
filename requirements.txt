@@ -1,0 +1,6 @@
+mediapipe
+numpy
+websockets>=13
+onnxruntime
+imageio-ffmpeg
+pytest
