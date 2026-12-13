@@ -94,8 +94,29 @@ function loadAvatar(kind) {
 }
 
 // VRoid avatar (girl/boy): face camera, drop arms from T-pose, frame head and shoulders.
+// VRoid face shapes we drive directly ("Fcl_" names). Using shapes instead of VRoid's preset
+// expressions keeps a closed-mouth smile closed (the "happy" preset always opens the mouth).
+const VROID_SHAPES = ['EYE_Close_L', 'EYE_Close_R', 'EYE_Surprised', 'MTH_A', 'MTH_Fun', 'MTH_U', 'MTH_O',
+  'MTH_E', 'MTH_Sorrow', 'BRW_Surprised', 'BRW_Angry', 'BRW_Sorrow'];
+
+// Find the face mesh(es) and the index of each shape. VRoid stores shape names per primitive,
+// which three.js doesn't read, so look them up in the file's JSON.
+function findVroidFace(gltf) {
+  const meshes = gltf.parser.json.meshes;
+  const faceIndex = meshes.findIndex((m) => (m.primitives[0].extras?.targetNames || []).some((n) => n.endsWith('Fcl_MTH_A')));
+  if (faceIndex < 0) return null;
+  const names = meshes[faceIndex].primitives[0].extras.targetNames;
+  const shapes = Object.fromEntries(VROID_SHAPES.map((k) => [k, names.findIndex((n) => n.endsWith(`Fcl_${k}`))]));
+  const objects = [];
+  gltf.scene.traverse((o) => {
+    if (o.morphTargetInfluences && gltf.parser.associations.get(o)?.meshes === faceIndex) objects.push(o);
+  });
+  return { objects, shapes };
+}
+
 function setupVrm(gltf) {
   const vrm = gltf.userData.vrm;
+  const face = findVroidFace(gltf);  // before the clean-up below changes the scene
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
   VRMUtils.combineSkeletons(gltf.scene);
   VRMUtils.rotateVRM0(vrm);  // older VRM 0.x models face away from the camera by default
@@ -109,7 +130,30 @@ function setupVrm(gltf) {
   const headY = bone('head').getWorldPosition(new THREE.Vector3()).y;
   camera.position.set(0, headY + 0.02, 0.95);
   camera.lookAt(0, headY + 0.02, 0);
-  return { root: vrm.scene, vrm, flip };
+  return { root: vrm.scene, vrm, flip, face, lastFrame: null };
+}
+
+// Set VRoid face shapes from MediaPipe's 52 scores. Runs after vrm.update(), which resets shapes.
+function applyVroidFace(face, b) {
+  const set = (key, v) => {
+    const i = face.shapes[key];
+    if (i < 0) return;
+    for (const o of face.objects) o.morphTargetInfluences[i] = Math.min(1, Math.max(0, v));
+  };
+  const smile = avg(b, 'mouthSmileLeft', 'mouthSmileRight');
+  const browUp = avg(b, 'browOuterUpLeft', 'browOuterUpRight');
+  set('EYE_Close_L', b[idx('eyeBlinkLeft')]);
+  set('EYE_Close_R', b[idx('eyeBlinkRight')]);
+  set('EYE_Surprised', avg(b, 'eyeWideLeft', 'eyeWideRight'));
+  set('MTH_A', b[idx('jawOpen')]);                        // mouth opens only when the jaw opens
+  set('MTH_Fun', smile);                                  // closed-mouth smile
+  set('MTH_U', b[idx('mouthPucker')]);
+  set('MTH_O', b[idx('mouthFunnel')]);
+  set('MTH_E', avg(b, 'mouthStretchLeft', 'mouthStretchRight'));
+  set('MTH_Sorrow', avg(b, 'mouthFrownLeft', 'mouthFrownRight'));
+  set('BRW_Surprised', browUp);
+  set('BRW_Angry', avg(b, 'browDownLeft', 'browDownRight'));
+  set('BRW_Sorrow', b[idx('browInnerUp')] - browUp);      // inner brows up, outer not = worried
 }
 
 // Realistic head: 52 shapes, matched by name.
@@ -239,17 +283,7 @@ function applyFrame(f) {
   if (!current) return;  // avatar still loading
   const b = f.blendshapes;
   if (current.vrm) {
-    // VRoid faces have ~12 expressions instead of 52, so combine MediaPipe's scores into them.
-    const e = current.vrm.expressionManager;
-    e.setValue('blinkLeft', b[idx('eyeBlinkLeft')]);
-    e.setValue('blinkRight', b[idx('eyeBlinkRight')]);
-    e.setValue('aa', b[idx('jawOpen')]);                     // open mouth
-    e.setValue('ou', b[idx('mouthPucker')]);                 // pucker / kiss
-    e.setValue('oh', b[idx('mouthFunnel')]);                 // round "o"
-    e.setValue('ee', avg(b, 'mouthStretchLeft', 'mouthStretchRight'));
-    e.setValue('happy', 0.7 * avg(b, 'mouthSmileLeft', 'mouthSmileRight'));  // 0.7: full "happy" closes the eyes
-    e.setValue('sad', avg(b, 'mouthFrownLeft', 'mouthFrownRight'));
-    e.setValue('angry', avg(b, 'browDownLeft', 'browDownRight'));
+    current.lastFrame = b;  // face shapes are applied in the draw loop, after vrm.update()
     // Head turn shared between neck (40%) and head (60%); signs make it move like a mirror.
     const s = current.flip;
     const bone = (n) => current.vrm.humanoid.getNormalizedBoneNode(n);
@@ -277,7 +311,8 @@ setInterval(() => {
 // --- WebSocket: connect to the Python sender on the same host; retry if it drops ---
 function connect() {
   const status = document.getElementById('status');
-  const ws = new WebSocket(`ws://${location.hostname}:8765`);
+  const wsPort = new URLSearchParams(location.search).get('ws') || 8765;  // ?ws= only for testing
+  const ws = new WebSocket(`ws://${location.hostname}:${wsPort}`);
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { if (status.textContent.startsWith('Disconnected')) status.textContent = ''; };
   ws.onmessage = (e) => {
@@ -294,7 +329,10 @@ connect();
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
-  if (current?.vrm) current.vrm.update(dt);
+  if (current?.vrm) {
+    current.vrm.update(dt);  // hair/clothes physics; also resets face shapes
+    if (current.face && current.lastFrame) applyVroidFace(current.face, current.lastFrame);
+  }
   renderer.render(scene, camera);
   if (drawnFrameTime !== null) {
     lastLatency = ((Date.now() % 2 ** 32) - drawnFrameTime + 2 ** 32) % 2 ** 32;
