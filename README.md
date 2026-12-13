@@ -1,6 +1,6 @@
 # Facelet
 
-Real-time 3D face avatar driven by an ordinary webcam. Runs entirely in the browser, keeps video on the device, and encodes each frame of facial motion in 61 bytes.
+Real-time 3D face avatar driven by an ordinary webcam. Facelet copies the user's expressions and head movement and recognises their emotion with a custom-trained CNN. It runs entirely in the browser, keeps video on the device, and encodes each frame of facial motion and emotion in 61 bytes.
 
 **Live demo:** [avishi1416.github.io/Facelet](https://avishi1416.github.io/Facelet/)
 
@@ -8,7 +8,7 @@ Real-time 3D face avatar driven by an ordinary webcam. Runs entirely in the brow
 
 ## Motivation
 
-In online classes and meetings on poor connections, participants usually turn their cameras off. Video costs too much bandwidth, and many people would rather not show their face or surroundings. Facelet keeps non-verbal feedback (expressions and head movement) visible through an avatar, without sending video.
+In online classes and meetings on poor connections, participants usually turn their cameras off. Video costs too much bandwidth, and many people would rather not show their face or surroundings. Facelet keeps non-verbal feedback visible through an avatar, without sending video. That feedback includes expressions, head movement and the detected emotion (for example happy, surprised or sad).
 
 ## How it differs
 
@@ -20,6 +20,7 @@ Recent avatar research (for example LAM, 2025; FastGHA, 2026) targets photoreal 
 | Installation                      | Required                   | Built-in     | None (browser)   |
 | Video leaves the device           | Varies                     | No           | No               |
 | Data per frame                    | High                       | n/a          | 61 bytes         |
+| Emotion label shared with viewers | No                         | No           | Yes, custom CNN  |
 
 ## Architecture
 
@@ -51,7 +52,22 @@ flowchart LR
 | Blendshape model | MLP-Mixer                    | 52 ARKit-style coefficients  | Google MediaPipe        |
 | Emotion CNN      | 4-block convolutional network | 7 emotion classes           | Trained in this project |
 
-The emotion CNN is trained on FER-2013 in [`training/train_emotion.ipynb`](training/train_emotion.ipynb), then exported to ONNX. It runs locally every fifth frame: through ONNX Runtime in Python, and through onnxruntime-web (WebAssembly) in the browser.
+## Emotion recognition
+
+Alongside the avatar, Facelet classifies the user's facial emotion into seven classes: angry, disgust, fear, happy, sad, surprise and neutral. The predicted label is shown above the avatar and sent as one byte of every frame, so a remote viewer sees it too.
+
+This is the project's own deep-learning model, trained from scratch rather than taken from MediaPipe.
+
+| Stage          | Details |
+|----------------|---------|
+| Dataset        | FER-2013: 48×48 grayscale faces in 7 classes. 10% of the training set is held out for validation; the test set is used once, for the final report. |
+| Network        | Four convolutional blocks (64, 128, 256, 512 filters). Each block is two 3×3 convolutions with batch normalisation and ReLU, then max pooling and dropout. These feed a 256-unit dense layer and a 7-way softmax. |
+| Training       | Adam optimiser; class weights to offset FER-2013's class imbalance; flip, rotation and translation augmentation; learning-rate reduction and early stopping. |
+| Deployment     | Exported to ONNX. Runs locally through ONNX Runtime in Python and through onnxruntime-web (WebAssembly) in the browser, so the face image never leaves the device. |
+| Inference      | The face is cropped using the tracker's landmarks, converted to 48×48 grayscale and scaled to 0–1, the same preprocessing used in training. It runs on every fifth frame, because emotions change more slowly than blinks. |
+| Evaluation     | Test accuracy, per-class precision and recall, a confusion matrix and training curves, saved to `training/results/`. |
+
+Training runs in Google Colab: [`training/train_emotion.ipynb`](training/train_emotion.ipynb).
 
 ## Frame format
 
@@ -74,6 +90,7 @@ Defined in [`facelet/protocol.py`](facelet/protocol.py) as `struct "<B52B3bBI"`:
 | H.264 baseline, same camera  | 42.5 KB/s (640×480, 30 FPS, CRF 23; short static clip)    |
 | Camera-to-screen latency     | About 78 ms                                               |
 | Frame rate                   | 12–17 FPS on a laptop on battery                          |
+| Emotion CNN test accuracy    | Reported in `training/results/` after training            |
 
 The baseline is compressed H.264, as real calls use, not raw video. Movement increases the video bitrate, while the avatar payload stays fixed.
 
