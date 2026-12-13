@@ -343,6 +343,7 @@ function setupWebsiteCamera() {
     let video;
     try {
       video = document.getElementById('video');
+      video.srcObject?.getTracks().forEach((t) => t.stop());  // a retry must not leave the old camera stream open
       video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } });
       await video.play();
       video.hidden = false;
@@ -353,8 +354,17 @@ function setupWebsiteCamera() {
       return;
     }
     note.textContent = 'Loading face tracker…';
-    const landmarker = await createLandmarker();
-    const emotion = await loadBrowserEmotionModel();
+    let landmarker;
+    try {
+      landmarker = await createLandmarker();
+    } catch (err) {
+      start.hidden = false;
+      note.textContent = 'Could not load the face tracker. Check your internet and try again.';
+      console.error(err);
+      return;
+    }
+    // Emotion is optional: if its model fails to load, the avatar still works without the label.
+    const emotion = await loadBrowserEmotionModel().catch((err) => (console.error(err), null));
     note.textContent = '';
     trackLoop(video, landmarker, emotion);
   };
@@ -380,6 +390,7 @@ function trackLoop(video, landmarker, emotion) {
   const blendSmoother = new Smoother(), angleSmoother = new Smoother();
   let lastVideoTime = -1, faceCount = 0, emotionId = NO_EMOTION, lastTs = 0;
   const step = () => {
+    requestAnimationFrame(step);  // first, so one failed frame (e.g. GPU reset after sleep) can't stop tracking
     if (video.currentTime !== lastVideoTime) {  // only new camera frames
       lastVideoTime = video.currentTime;
       const capturedMs = Date.now();
@@ -403,7 +414,6 @@ function trackLoop(video, landmarker, emotion) {
         emotionId = NO_EMOTION;  // no face: the avatar holds its last pose
       }
     }
-    requestAnimationFrame(step);
   };
   step();
 }
